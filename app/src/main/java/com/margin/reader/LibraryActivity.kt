@@ -497,34 +497,156 @@ class LibraryActivity : Activity() {
 	private fun nbFolder(nb: Store.Notebook) = nb.folder.ifBlank { if (nb.subject) nb.name else "" }
 	private fun notebooksIn(subject: String) = Store.notebooks(this).filter { nbFolder(it).equals(subject, true) }.sortedBy { it.name.lowercase() }
 
-	private fun notebookRow(nb: Store.Notebook): View =
-		row(this, R.drawable.ic_notebook, (if (nb.subject) "Subject notebook · " else "Notebook · ") + nb.name) { openNotebook(nb) }
 
-	/** All notebooks, those written in a subject folder grouped under it. */
-	private fun showNotebooks() {
-		val c = this
-		val rows = ArrayList<View>()
-		val by = Store.notebooks(c).filter { filter.isEmpty() || it.name.contains(filter, true) }.groupBy { nbFolder(it) }
-		for (k in by.keys.sortedWith(compareBy({ it.isEmpty() }, { it.lowercase() }))) {
-			rows.add(section(k.ifEmpty { "Book notebooks" }))
-			by[k]!!.sortedBy { it.name.lowercase() }.forEach { rows.add(notebookRow(it)) }
+	private fun linkedBook(nb: Store.Notebook): Book? {
+		val recent = Store.recent(this).filter { !it.isMissing }
+		val key = nb.bookKey.substringBeforeLast('|')
+		val byKey = if (key.isNotBlank()) recent.firstOrNull { it.key == key } else null
+		val byName = if (key.isNotBlank()) recent.firstOrNull { it.name == key } else null
+		return byKey ?: byName ?: nbFolder(nb).takeIf { it.isNotEmpty() }?.let { folder ->
+			recent.firstOrNull { it.opened > 0 && Shelf.subjectOf(it, Store.subjects(this)).equals(folder, true) }
 		}
-		if (by.isEmpty()) rows.add(empty("No notebooks yet. Open a PDF and tap Notebook to make one."))
-		val lv = ListView(c).apply { divider = null; selector = Ui.ripple(null); setPadding(0, Ui.dp(c, 8f), 0, Ui.dp(c, 90f)); clipToPadding = false }
-		lv.adapter = viewsAdapter(rows)
-		body.addView(lv)
 	}
 
-	/** A notebook shows beside a book: its own book, else the last PDF read in its subject, else the last PDF read. */
+	/** Compact visual notebook tile with an independent PDF preview and a contextual menu. */
+	private fun notebookRow(nb: Store.Notebook): View {
+		val c = this
+		val card = LinearLayout(c).apply {
+			orientation = LinearLayout.VERTICAL
+			background = Ui.round(Ui.PANEL, Ui.dpf(c, 14f), Ui.dp(c, 1f), Ui.LINE)
+			clipToOutline = true
+			isClickable = true
+			isFocusable = true
+			foreground = Ui.ripple(null)
+			setPadding(Ui.dp(c, 10f), Ui.dp(c, 10f), Ui.dp(c, 10f), Ui.dp(c, 10f))
+		}
+		val preview = FrameLayout(c).apply {
+			background = Ui.round(Color.rgb(231, 242, 239), Ui.dpf(c, 9f), 0, Color.TRANSPARENT)
+			layoutParams = LinearLayout.LayoutParams(Ui.MATCH, Ui.dp(c, 112f))
+		}
+		val paper = LinearLayout(c).apply {
+			orientation = LinearLayout.VERTICAL
+			background = Ui.round(Color.WHITE, Ui.dpf(c, 5f), Ui.dp(c, 1f), Color.rgb(222, 229, 226))
+			setPadding(Ui.dp(c, 12f), Ui.dp(c, 10f), Ui.dp(c, 12f), Ui.dp(c, 8f))
+		}
+		paper.addView(Ui.text(c, nb.name, 12f, Ui.INK, Ui.SANS))
+		repeat(3) { paper.addView(View(c).apply {
+			setBackgroundColor(Color.rgb(220, 228, 225))
+			layoutParams = LinearLayout.LayoutParams(Ui.MATCH, Ui.dp(c, 2f)).apply { topMargin = Ui.dp(c, 8f) }
+		}) }
+		val paperLp = FrameLayout.LayoutParams(Ui.dp(c, 112f), Ui.dp(c, 88f), Gravity.CENTER)
+		preview.addView(paper, paperLp)
+		card.addView(preview)
+		card.addView(Ui.text(c, nb.name, 15f, Ui.INK, Ui.SANS).apply {
+			maxLines = 1; ellipsize = android.text.TextUtils.TruncateAt.END
+			setPadding(0, Ui.dp(c, 9f), 0, 0)
+		})
+		val linked = linkedBook(nb)
+		card.addView(Ui.text(c, linked?.name?.let { "Linked · $it" } ?: if (nb.subject) "Subject notebook" else "Notebook PDF", 11f, Ui.MUTED, Ui.SANS).apply {
+			maxLines = 1; ellipsize = android.text.TextUtils.TruncateAt.END
+			setPadding(0, Ui.dp(c, 3f), 0, Ui.dp(c, 2f))
+		})
+		card.setOnClickListener { openNotebook(nb) }
+		card.setOnLongClickListener { notebookMenu(card, nb); true }
+		card.setOnCreateContextMenuListener { _, _, _ -> }
+		return card
+	}
+
+	private fun notebookMenu(anchor: View, nb: Store.Notebook) {
+		val menu = PopupMenu(this, anchor)
+		menu.menu.add(0, 1, 0, "Open notebook PDF")
+		val linked = linkedBook(nb)
+		if (linked != null) {
+			menu.menu.add(0, 2, 1, "Original: " + Files.prettyName(linked.name))
+			menu.menu.add(0, 3, 2, "Open original PDF with highlights")
+		}
+		menu.menu.add(0, 4, 3, "Rename notebook")
+		menu.menu.add(0, 5, 4, "Delete notebook")
+		menu.setOnMenuItemClickListener { item ->
+			when (item.itemId) {
+				1 -> openNotebook(nb)
+				2 -> Toast.makeText(this, "Linked original: " + Files.prettyName(linked?.name ?: ""), Toast.LENGTH_SHORT).show()
+				3 -> linked?.let { openBook(it) }
+				4 -> notebookRename(nb)
+				5 -> notebookDelete(nb)
+			}
+			true
+		}
+		menu.show()
+	}
+
+	private fun notebookRename(nb: Store.Notebook) {
+		val edit = EditText(this).apply { setSingleLine(); setText(nb.name); setSelection(text.length) }
+		android.app.AlertDialog.Builder(this).setTitle("Rename notebook").setView(edit)
+			.setNegativeButton("Cancel", null).setPositiveButton("Save") { _, _ ->
+				val name = edit.text.toString().trim()
+				if (name.isNotEmpty()) try {
+					Notebooks.rename(this, nb.id, name)
+					showBody()
+				} catch (t: Throwable) { Toast.makeText(this, t.message ?: "Could not rename notebook", Toast.LENGTH_LONG).show() }
+			}.show()
+	}
+
+	private fun notebookDelete(nb: Store.Notebook) {
+		android.app.AlertDialog.Builder(this).setTitle("Delete notebook?")
+			.setMessage("Delete “" + nb.name + "”? This cannot be undone.")
+			.setNegativeButton("Cancel", null).setPositiveButton("Delete") { _, _ ->
+				try {
+					val f = Notebooks.file(this, nb.id)
+					if (f.exists() && !f.delete()) throw java.io.IOException("Could not delete notebook PDF")
+					Store.setNotebooks(this, Store.notebooks(this).filterNot { it.id == nb.id })
+					showBody()
+				} catch (t: Throwable) { Toast.makeText(this, t.message ?: "Could not delete notebook", Toast.LENGTH_LONG).show() }
+			}.show()
+	}
+
+	/** Notebook PDFs open as independent documents; the source PDF is an explicit menu action. */
 	private fun openNotebook(nb: Store.Notebook) {
-		val cs = Store.subjects(this)
-		val recent = Store.recent(this).filter { !it.isMissing }
-		val name = nb.bookKey.substringBeforeLast('|')
-		val b = (if (nb.bookKey.isNotBlank()) recent.firstOrNull { it.key == nb.bookKey } ?: recent.firstOrNull { it.name == name } else null)
-			?: nbFolder(nb).takeIf { it.isNotEmpty() }?.let { f -> recent.firstOrNull { it.opened > 0 && Shelf.subjectOf(it, cs).equals(f, true) } }
-			?: recent.firstOrNull { it.opened > 0 }
-			?: run { Toast.makeText(this, "Open a PDF first", Toast.LENGTH_SHORT).show(); return }
-		startActivity(Intent(this, ReaderActivity::class.java).setData(Uri.parse(b.uri)).putExtra(ReaderActivity.EXTRA_NB, nb.id).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION))
+		try {
+			val f = Notebooks.file(this, nb.id)
+			if (!f.isFile || f.length() <= 0L) {
+				Toast.makeText(this, "Notebook PDF is missing or empty", Toast.LENGTH_LONG).show()
+				return
+			}
+			startActivity(Intent(this, ReaderActivity::class.java).setData(Uri.fromFile(f))
+				.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION))
+		} catch (t: Throwable) {
+			Toast.makeText(this, t.message ?: "Could not open notebook PDF", Toast.LENGTH_LONG).show()
+		}
+	}
+
+	/** All notebooks are displayed as compact visual tiles, grouped by subject. */
+	private fun showNotebooks() {
+		val c = this
+		val box = LinearLayout(c).apply { orientation = LinearLayout.VERTICAL }
+		body.addView(box)
+		val by = Store.notebooks(c).filter { filter.isEmpty() || it.name.contains(filter, true) }.groupBy { nbFolder(it) }
+		for (k in by.keys.sortedWith(compareBy({ it.isEmpty() }, { it.lowercase() }))) {
+			box.addView(section(k.ifEmpty { "Book notebooks" }))
+			val grid = GridView(c).apply {
+				numColumns = GridView.AUTO_FIT
+				columnWidth = Ui.dp(c, 154f)
+				stretchMode = GridView.STRETCH_COLUMN_WIDTH
+				horizontalSpacing = Ui.dp(c, 12f)
+				verticalSpacing = Ui.dp(c, 14f)
+				setPadding(0, Ui.dp(c, 8f), 0, Ui.dp(c, 18f))
+				selector = Ui.ripple(null)
+				isVerticalScrollBarEnabled = false
+			}
+			val list = by[k]!!.sortedBy { it.name.lowercase() }
+			grid.adapter = object : BaseAdapter() {
+				override fun getCount() = list.size
+				override fun getItem(position: Int) = list[position]
+				override fun getItemId(position: Int) = list[position].id.hashCode().toLong()
+				override fun getView(position: Int, convertView: View?, parent: ViewGroup?) =
+					(convertView as? LinearLayout)?.also { it.setOnClickListener { openNotebook(list[position]) } }
+						?: notebookRow(list[position])
+			}
+			grid.setOnItemClickListener { _, view, position, _ -> openNotebook(list[position]) }
+			grid.setOnItemLongClickListener { _, view, position, _ -> notebookMenu(view, list[position]); true }
+			box.addView(grid, Ui.lp(Ui.MATCH, Ui.WRAP))
+		}
+		if (by.isEmpty()) box.addView(empty("No notebooks yet. Open a PDF and tap Notebook to make one."))
 	}
 
 	private fun subjectMenu(anchor: View, name: String) {
