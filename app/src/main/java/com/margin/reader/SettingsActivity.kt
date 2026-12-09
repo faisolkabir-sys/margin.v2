@@ -139,8 +139,6 @@ class SettingsActivity : Activity() {
 		body.addView(header("LIBRARY, STORAGE & PERFORMANCE"))
 		val sv = card()
 		sv.addView(Sheets.switchRow(c, "Find new PDFs when Margin opens (Library → ↻ does it any time)", Store.autoScan(c)) { Store.setAutoScan(c, it) })
-		sv.addView(Sheets.switchRow(c, "Larger text for folders and subjects", Store.largeFolderText(c)) { Store.setLargeFolderText(c, it) })
-		sv.addView(Sheets.switchRow(c, "Show PDFs as a list (off: tiles)", Store.libraryList(c)) { Store.setLibraryList(c, it) })
 		sv.addView(Ui.text(c, "Initial preview batch (pages)", 14f).apply { setPadding(0, Ui.dp(c, 8f), 0, Ui.dp(c, 8f)) })
 		val batches = listOf(30, 60, 100)
 		sv.addView(Sheets.segment(c, batches.map { it.toString() }.toTypedArray(), batches.indexOf(Store.initialRenderBatch(c)).coerceAtLeast(0)) { Store.setInitialRenderBatch(c, batches[it]) })

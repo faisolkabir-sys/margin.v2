@@ -1153,9 +1153,11 @@ class ReaderActivity : Activity(), PageScrollView.Listener, PageSlider.Listener 
 	private var newNoteCallout = false
 
 	override fun onPlaceNote(page: Int, x: Float, y: Float) {
-		openEditor(EditTarget.NewNote(page, x - 10f, y - 10f, colourFor("note")), "")
 		newNoteCallout = Store.noteCallout(this)
-		if (newNoteCallout) edNoteSize = Math.round(Store.noteSize(this) * 1.6f).coerceIn(28, 72)
+		// Callout: a comic text box that gets a free arrow once saved.
+		if (newNoteCallout) openEditor(EditTarget.NewObj(page, Obj(Obj.TEXTBOX, RectF(x - 10f, y - 10f, x + 110f, y + 20f), Float.NaN, Float.NaN,
+			colourFor("note"), Store.lastStyle(this, "textbox") ?: TextStyle(), true, Art.COMIC)), "")
+		else openEditor(EditTarget.NewNote(page, x - 10f, y - 10f, colourFor("note")), "")
 	}
 
 	override fun onLongPressEmpty(page: Int, x: Float, y: Float) {
@@ -1319,7 +1321,7 @@ class ReaderActivity : Activity(), PageScrollView.Listener, PageSlider.Listener 
 		list.firstOrNull { it.first == "note" }?.second?.setOnLongClickListener { v ->
 			val m = PopupMenu(c, v)
 			m.menu.add(0, 0, 0, "Note").setCheckable(true).isChecked = !Store.noteCallout(c)
-			m.menu.add(0, 1, 1, "Callout note").setCheckable(true).isChecked = Store.noteCallout(c)
+			m.menu.add(0, 1, 1, "Callout").setCheckable(true).isChecked = Store.noteCallout(c)
 			m.setOnMenuItemClickListener { Store.setNoteCallout(c, it.itemId == 1); if (tool != Tool.NOTE) setTool(Tool.NOTE); true }
 			m.show(); true
 		}
@@ -1558,7 +1560,7 @@ class ReaderActivity : Activity(), PageScrollView.Listener, PageSlider.Listener 
 		val c = this
 		val replies = pages.annotsOf(p).filter { it.replyTo == an.id }
 		val key = "${cur?.uri}:$p:${an.id}:${an.text.hashCode()}:${an.pics}:${replies.size}:${an.style?.json() ?: ""}:${an.obj?.style?.json() ?: ""}:${an.files.size}:${an.link?.json() ?: ""}:${an.arrow?.json() ?: ""}"
-		notePop?.let { if (key == notePopKey) { it.markColour(an.color); it.reanchor(r); return } }
+		notePop?.let { if (key == notePopKey) { it.markColour(an.color); it.reanchor(if (an.arrow != null) RectF(r).apply { val g = Ui.dpf(c, 16f); inset(-g, -g) } else r); return } }
 		closeNotePopover()
 		val isBox = an.obj?.kind == Obj.TEXTBOX
 		val hasMore = an.pics > 0 || an.files.isNotEmpty() || an.link != null
@@ -1573,7 +1575,7 @@ class ReaderActivity : Activity(), PageScrollView.Listener, PageSlider.Listener 
 			extras += HorizontalScrollView(c).apply { isHorizontalScrollBarEnabled = false; addView(row) }
 		}
 		for (rp in replies) extras += Ui.text(c, "↳ " + rp.contents, 13.5f, Ui.MUTED).apply { setPadding(0, Ui.dp(c, 6f), 0, 0) }
-		val pop = NotePopover(root, if (isBox) "Text box" else if (an.arrow != null) "Callout note" else "Note", body, extras, colours, an.color, an.pics,
+		val pop = NotePopover(root, if (an.arrow != null) "Callout" else if (isBox) "Text box" else "Note", body, extras, colours, an.color, an.pics,
 			NotePopover.Actions(
 				edit = { editSelected() },
 				share = { Images.shareText(c, an.text, "Share note") },
@@ -1582,14 +1584,14 @@ class ReaderActivity : Activity(), PageScrollView.Listener, PageSlider.Listener 
 				colour = { i, col -> if (isBox) Store.setToolColour(c, "note", i); recolour(col) },
 				same = { a, b -> sameColour(a, b) },
 				reply = if (an.isNote) ({ replySelected() }) else null,
-				more = if (isBox) ({ v: View -> objMore(v) }) else if (an.isNote) ({ v: View -> arrowMore(v) }) else null,
+				more = if (isBox) ({ v: View -> objMore(v) }) else null,
 				shareImage = { Images.share(c, it) },
 				copyImage = { Images.copy(c, it) },
 				saveImage = { savePicture(it) },
 				release = { list -> list.forEach { if (!it.isRecycled && it !== pendingImage) it.recycle() } }),
 			{ popBounds() })
 		notePop = pop; notePopKey = key
-		pop.show(r)
+		pop.show(if (an.arrow != null) RectF(r).apply { val g = Ui.dpf(c, 16f); inset(-g, -g) } else r)
 		if (an.pics > 0) cur?.engine?.loadPictures(p, an.id) { list -> pop.setImages(list.mapNotNull { Art.decode(it, 2400) }) }
 	}
 
@@ -1755,9 +1757,8 @@ class ReaderActivity : Activity(), PageScrollView.Listener, PageSlider.Listener 
 				val quads = pages.selectionQuads()
 				if (quads.isEmpty()) return
 				pages.clearSelection()
-				val size = Math.round(Store.noteSize(c) * 1.6f).coerceIn(28, 72)
-				d.engine?.addCalloutNote(sel.page, PDFAnnotation.TYPE_HIGHLIGHT, quads, colourFor("highlighter"), "Note", Store.lastStyle(c, "note") ?: TextStyle(), size) { list, id ->
-					edited(d, sel.page, list, "Callout note added", { n -> if (n != 0) pages.selectAnnotById(sel.page, n) }, id)
+				d.engine?.addCalloutNote(sel.page, PDFAnnotation.TYPE_HIGHLIGHT, quads, colourFor("highlighter"), Store.lastStyle(c, "textbox") ?: TextStyle()) { list, id ->
+					edited(d, sel.page, list, "Callout added", { n -> if (n != 0) pages.selectAnnotById(sel.page, n) }, id)
 				}
 			}
 			"copy" -> { copy(pages.selectionText()); pages.clearSelection() }
@@ -2046,10 +2047,12 @@ class ReaderActivity : Activity(), PageScrollView.Listener, PageSlider.Listener 
 		m.menu.add(0, 1, 0, if (o0.solid) "See-through background" else "Solid background")
 		m.menu.add(0, 3, 4, "Add a picture")
 		m.menu.add(0, 6, 5, "Copy link to here")
+		m.menu.add(0, 7, 6, if (an.arrow != null) "Arrow…" else "+ Arrow (callout)")
 		m.setOnMenuItemClickListener { item ->
 			val o = o0.copy()
 			when (item.itemId) {
 				1 -> { o.solid = !o.solid; Store.setLastSolid(this, "textbox", o.solid) }
+				7 -> { arrowMenu(); return@setOnMenuItemClickListener true }
 				6 -> { pages.clearSelection(); copyLink(p, o.box.top); return@setOnMenuItemClickListener true }
 				3 -> { pictureSource(anchor) { bm -> d.engine?.addPictures(p, an.id, listOf(Art.jpeg(bm))) { list, _ -> edited(d, p, list, "Picture added") } }; return@setOnMenuItemClickListener true }
 			}
@@ -2102,48 +2105,24 @@ class ReaderActivity : Activity(), PageScrollView.Listener, PageSlider.Listener 
 			.show()
 	}
 
-	/** A sticky note's ⋯: add or remove its arrow (callout note) and choose the arrow's look. */
-	private fun arrowMore(anchor: View) {
+	/** A sticky note's arrow menu (⋯ in its card, or a tap on the arrow): add, Straight / Angled, unlink, remove. */
+	private fun arrowMenu() {
 		val d = cur ?: return
 		val (p, an) = pages.selectedAnnot ?: return
 		val e = d.engine ?: return
 		val a0 = an.arrow
-		val m = PopupMenu(this, anchor)
-		if (a0 == null) m.menu.add(0, 1, 0, "+ Arrow")
+		val items = ArrayList<Pair<String, () -> Obj?>>()
+		if (a0 == null) items += "+ Arrow" to { val r = an.obj?.box ?: an.rect; Obj(Obj.NOTE_ARROW, RectF(r), r.left - 60f, r.bottom + 40f, an.color) }
 		else {
-			val lines = m.menu.addSubMenu(0, 0, 1, "Arrow line")
-			for ((k, s) in arrayOf("Straight", "Curved", "Angled").withIndex()) lines.add(1, 10 + k, k, s).setCheckable(true).isChecked = a0.lineKind == k
-			val heads = m.menu.addSubMenu(0, 0, 2, "Arrow end")
-			for ((k, s) in arrayOf(0 to "Arrow", 1 to "Dot", 3 to "None")) heads.add(2, 20 + k, k, s).setCheckable(true).isChecked = a0.tipStyle == k
-			val ws = m.menu.addSubMenu(0, 0, 3, "Thickness")
-			for ((k, s) in arrayOf("Thin", "Normal", "Bold").withIndex()) ws.add(3, 30 + k, k, s).setCheckable(true).isChecked = a0.lineW == k
-			if (a0.label.isNotEmpty()) m.menu.add(0, 3, 4, "Unlink from highlight")
-			m.menu.add(0, 4, 5, if (Store.calloutPreview(this)) "Hide preview lines" else "Show preview lines")
-			m.menu.add(0, 2, 5, "Remove arrow")
+			items += (if (a0.lineKind != 2) "✓ Straight" else "Straight") to { a0.copy().apply { lineKind = 0; anchors = emptyList() } }
+			items += (if (a0.lineKind == 2) "✓ Angled" else "Angled") to { a0.copy().apply { lineKind = 2; anchors = emptyList() } }
+			if (a0.label.isNotEmpty()) items += "Unlink from highlight" to { a0.copy().apply { label = "" } }
+			items += "Remove arrow" to { null }
 		}
-		m.setOnMenuItemClickListener { item ->
-			val id = item.itemId
-			if (id == 0) return@setOnMenuItemClickListener false
-			if (id == 4) { Store.setCalloutPreview(this, !Store.calloutPreview(this)); pages.invalidate(); return@setOnMenuItemClickListener true }
-			val o: Obj? = when {
-				id == 1 -> {
-					val r = an.rect
-					Obj(Obj.NOTE_ARROW, RectF(r), r.left - 60f, r.bottom + 40f, an.color)
-				}
-				id == 2 -> null
-				else -> a0!!.copy().apply {
-					when (id) {
-						3 -> label = ""
-						in 10..12 -> { lineKind = id - 10; cx = Float.NaN; cy = Float.NaN }
-						in 20..23 -> tipStyle = id - 20
-						in 30..32 -> lineW = id - 30
-					}
-				}
-			}
+		AlertDialog.Builder(this, R.style.MarginDialog).setTitle("Arrow").setItems(items.map { it.first }.toTypedArray()) { _, i ->
+			val o = items[i].second()
 			e.setArrow(p, an.id, o) { list, _ -> edited(d, p, list, if (o == null) "Arrow removed" else null) }
-			true
-		}
-		m.show()
+		}.show()
 	}
 
 	private fun replySelected() {
@@ -3079,16 +3058,7 @@ class ReaderActivity : Activity(), PageScrollView.Listener, PageSlider.Listener 
 				}
 			is EditTarget.NewNote -> {
 				if (!hasContent) return
-				e.addNote(t.page, t.x, t.y, edNoteColour, text, st, edIcon, pics, ex) { list, id ->
-					val arrow = newNoteCallout; newNoteCallout = false
-					if (arrow && id != 0 && list != null) {
-						// Callout note: a free arrow below-left of the icon; drag its tip onto the target.
-						val r = list.firstOrNull { it.id == id }?.rect ?: RectF(t.x, t.y, t.x + 30f, t.y + 30f)
-						e.setArrow(t.page, id, Obj(Obj.NOTE_ARROW, RectF(r), r.left - 60f, r.bottom + 40f, edNoteColour)) { l2, _ ->
-							edited(d, t.page, l2, "Callout note added", { pages.selectAnnotById(t.page, id) }, id)
-						}
-					} else edited(d, t.page, list, "Note added", null, id)
-				}
+				e.addNote(t.page, t.x, t.y, edNoteColour, text, st, edIcon, pics, ex) { list, id -> edited(d, t.page, list, "Note added", null, id) }
 				if (tool == Tool.NOTE) setTool(Tool.NONE)
 			}
 			is EditTarget.Reply -> if (text.isNotEmpty()) e.addReply(t.page, t.parentId, text) { list, _ -> edited(d, t.page, list, "Reply added", { pages.selectAnnotById(t.page, t.parentId) }) }
@@ -3096,7 +3066,17 @@ class ReaderActivity : Activity(), PageScrollView.Listener, PageSlider.Listener 
 				val o = inl?.second ?: t.o
 				o.text = text; o.style = st; o.design = edDesign; o.solid = edSolid
 				saveObjLook(o)
-				e.addObj(t.page, o, pics, ex) { list, id -> edited(d, t.page, list, "Added", { nid -> if (nid != 0 && cur === d && inline == null && !(d === noteDoc && o.kind == Obj.TYPEWRITER)) pages.selectAnnotById(t.page, nid) }, id) }
+				e.addObj(t.page, o, pics, ex) { list, id ->
+					val arrow = newNoteCallout && o.kind == Obj.TEXTBOX; newNoteCallout = false
+					if (arrow && id != 0 && list != null) {
+						// Callout: a free arrow below-left of the bubble; drag its tip onto the target.
+						val r = list.firstOrNull { it.id == id }?.obj?.box ?: o.box
+						e.setArrow(t.page, id, Obj(Obj.NOTE_ARROW, RectF(r), r.left - 40f, r.bottom + 50f, o.color)) { l2, _ ->
+							edited(d, t.page, l2, "Callout added", { pages.selectAnnotById(t.page, id) }, id)
+						}
+						return@addObj
+					}
+					edited(d, t.page, list, "Added", { nid -> if (nid != 0 && cur === d && inline == null && !(d === noteDoc && o.kind == Obj.TYPEWRITER)) pages.selectAnnotById(t.page, nid) }, id) }
 			}
 			is EditTarget.Existing -> {
 				val an = t.an
@@ -4548,6 +4528,7 @@ class ReaderActivity : Activity(), PageScrollView.Listener, PageSlider.Listener 
 		if (b == null) { mainPages.marks = emptyList(); return }
 		val ms = Store.marks(this, b.name)
 		mainPages.marks = ms.map { Pair(it.page, it.rect) }
+		mainPages.onArrowTap = { _, _ -> arrowMenu() }
 		mainPages.onMarkTap = { i ->
 			val m = Store.marks(this, b.name).getOrNull(i)
 			val nb = m?.let { x -> Store.notebooks(this).firstOrNull { it.id == x.nb } }

@@ -888,7 +888,7 @@ class PdfEngine(private val ctx: Context) {
 		return Annot(id, t, RectF(b.x0, b.y0, b.x1, b.y1), qs, rgb, a.flags and 2 != 0, contents, ink, obj,
 			TextStyle.parse(str(o, TextStyle.KEY)), pics, replyTo, icon, fileName, line, files,
 			NoteLink.parse(str(o, NoteLink.KEY)), str(o, CAT) ?: "",
-			if (t == PDFAnnotation.TYPE_TEXT) Obj.parse(str(o, ARROW), "")?.apply { kind = Obj.NOTE_ARROW; box = RectF(b.x0, b.y0, b.x1, b.y1) } else null,
+			if (t == PDFAnnotation.TYPE_TEXT || obj?.kind == Obj.TEXTBOX) Obj.parse(str(o, ARROW), "")?.apply { kind = Obj.NOTE_ARROW; box = obj?.box?.let { RectF(it) } ?: RectF(b.x0, b.y0, b.x1, b.y1) } else null,
 			str(o, MGN_ID) ?: "")
 	}
 
@@ -908,8 +908,8 @@ class PdfEngine(private val ctx: Context) {
 		}
 	}
 
-	/** Highlights the text and adds a callout note (icon of [size] pt in the roomier margin, arrow linked to the highlight): one undo step. */
-	fun addCalloutNote(page: Int, type: Int, quads: List<FloatArray>, rgb: Int, icon: String, st: TextStyle, size: Int,
+	/** Highlights the text and adds a callout (comic text box in the roomier margin, arrow linked to the highlight): one undo step. */
+	fun addCalloutNote(page: Int, type: Int, quads: List<FloatArray>, rgb: Int, st: TextStyle,
 		onDone: (List<Annot>?, Int) -> Unit) = edit(page, "Callout note", onDone) { pg ->
 		val h = pg.createAnnotation(type)
 		h.setQuadPoints(quads.map { Quad(it[0], it[1], it[2], it[3], it[4], it[5], it[6], it[7]) }.toTypedArray())
@@ -920,21 +920,17 @@ class PdfEngine(private val ctx: Context) {
 		val r = RectF(Float.MAX_VALUE, Float.MAX_VALUE, -Float.MAX_VALUE, -Float.MAX_VALUE)
 		for (q in quads) for (k in 0 until 4) r.union(q[k * 2], q[k * 2 + 1])
 		val pb = pg.bounds
-		val s = size.toFloat()
+		val w = 100f; val hh = 30f
 		val right = pb.x1 - r.right >= r.left - pb.x0
-		val x = ((if (right) (r.right + pb.x1) / 2f else (pb.x0 + r.left) / 2f) - s / 2f).coerceIn(pb.x0, maxOf(pb.x0, pb.x1 - s))
-		val y = (r.centerY() - s / 2f).coerceIn(pb.y0, maxOf(pb.y0, pb.y1 - s))
-		val a = pg.createAnnotation(PDFAnnotation.TYPE_TEXT)
-		a.setRect(Rect(x, y, x + s, y + s))
-		try { a.setIcon(icon) } catch (_: Throwable) { }
-		a.setColor(rgbFloats(rgb))
-		writeText(a, "", st)
-		if (size > 20) a.getObject().put(SIZE, size)
-		val o = Obj(Obj.NOTE_ARROW, RectF(x, y, x + s, y + s), if (right) r.right else r.left, r.centerY(), rgb)
+		val x = ((if (right) (r.right + pb.x1) / 2f else (pb.x0 + r.left) / 2f) - w / 2f).coerceIn(pb.x0, maxOf(pb.x0, pb.x1 - w))
+		val y = (r.top - hh - 24f).coerceIn(pb.y0, maxOf(pb.y0, pb.y1 - hh))
+		val box = Obj(Obj.TEXTBOX, RectF(x, y, x + w, y + hh), Float.NaN, Float.NaN, rgb, st, true, Art.COMIC)
+		val nid = writeObj(pg, pg.createAnnotation(wantType(box)), box)
+		val a = findAnnot(pg, nid) ?: throw IllegalStateException("callout not made")
+		val o = Obj(Obj.NOTE_ARROW, RectF(box.box), if (right) r.right else r.left, r.centerY(), rgb)
 		o.label = mid
 		a.getObject().put(ARROW, o.json())
-		stamp(a); upd(a)
-		idOf(a)
+		nid
 	}
 
 	/** Adds, changes ([o]) or removes (null) a sticky note's arrow. [linkTo]: a highlight to point at (0: keep o.label). */
@@ -1484,7 +1480,7 @@ class PdfEngine(private val ctx: Context) {
 
 	private fun copyKeys(from: PDFAnnotation, to: PDFAnnotation) {
 		val f = from.getObject(); val t = to.getObject()
-		for (k in arrayOf(FILES, NoteLink.KEY, CAT, MGN_ID)) { val v = f.get(k); if (v != null && !v.isNull) t.put(k, v) }
+		for (k in arrayOf(FILES, NoteLink.KEY, CAT, MGN_ID, ARROW)) { val v = f.get(k); if (v != null && !v.isNull) t.put(k, v) }
 	}
 
 	/** Writes a file kept inside a note out (to open or share it). */

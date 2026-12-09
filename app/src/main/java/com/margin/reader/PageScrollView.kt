@@ -94,6 +94,9 @@ class PageScrollView(ctx: Context) : View(ctx) {
 	var marks: List<Pair<Int, RectF>> = emptyList()
 		set(v) { field = v; invalidate() }
 	var onMarkTap: ((Int) -> Unit)? = null
+	/** A tap on a callout note's arrow (the note is selected first). */
+	var onArrowTap: ((Int, PdfEngine.Annot) -> Unit)? = null
+	private var arrowHit = false
 	/** A tap on the "↩ Book · p.42" label of a piece in a notebook. */
 	var onBackChip: ((Int, PdfEngine.Annot) -> Unit)? = null
 	private var mPage = -1
@@ -1131,6 +1134,17 @@ class PageScrollView(ctx: Context) : View(ctx) {
 
 	/** Is (x, y) within [d] of the callout's pointer (sampled along a curve)? */
 	private fun nearLeader(o: Obj, x: Float, y: Float, d: Float): Boolean {
+		if (o.kind == Obj.NOTE_ARROW) {
+			val pts = Art.notePoints(o)
+			for (k in 1 until pts.size) {
+				val (px, py) = pts[k - 1]; val vx = pts[k].first - px; val vy = pts[k].second - py
+				val l2 = vx * vx + vy * vy
+				val tt = if (l2 > 0f) (((x - px) * vx + (y - py) * vy) / l2).coerceIn(0f, 1f) else 0f
+				val dx = px + vx * tt - x; val dy = py + vy * tt - y
+				if (dx * dx + dy * dy <= d * d) return true
+			}
+			return false
+		}
 		val c = Art.control(o)
 		val (sx, sy) = Art.edgePoint(o.box, c?.first ?: o.tipX, c?.second ?: o.tipY)
 		var px = sx; var py = sy
@@ -1196,14 +1210,11 @@ class PageScrollView(ctx: Context) : View(ctx) {
 		canvas.drawCircle(x, y, r, dotPaint)
 	}
 
-	private val previewPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { textSize = Ui.dpf(ctx, 11f); color = Art.INK }
-	private val previewBg = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL; color = 0xE6FFFFFF.toInt() }
 	private val glowPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL; color = (Ui.ACCENT and 0x00FFFFFF) or 0x44000000 }
 
 	/** Callout notes' arrows (drawn by Margin over the page), and a glow on those linked to a selected highlight. */
 	private fun drawNoteArrows(canvas: Canvas, a: Int, b: Int) {
 		val sa = selectedAnnot
-		val preview = Store.calloutPreview(context)
 		for (p in a..b) {
 			val ls = annots[p] ?: continue
 			for (an in ls) {
@@ -1218,15 +1229,6 @@ class PageScrollView(ctx: Context) : View(ctx) {
 				canvas.scale(k, k)
 				Art.drawLeader(canvas, o, false)
 				canvas.restore()
-				if (preview && an.contents.isNotBlank()) {
-					val line = an.contents.trim().lineSequence().first().let { if (it.length > 28) it.take(27) + "…" else it }
-					val ir = annotScreenRect(p, an)
-					val w = previewPaint.measureText(line); val pad = Ui.dpf(context, 4f)
-					val left = if (o.tipX < o.box.centerX()) ir.right + pad * 2 else ir.left - pad * 2 - w
-					val base = ir.centerY() + previewPaint.textSize * 0.35f
-					canvas.drawRoundRect(left - pad, ir.centerY() - previewPaint.textSize * 0.8f, left + w + pad, ir.centerY() + previewPaint.textSize * 0.8f, pad, pad, previewBg)
-					canvas.drawText(line, left, base, previewPaint)
-				}
 				if (sa != null && sa.first == p && sa.second.isMarkup && sa.second.mgnId.isNotEmpty() && o0.label == sa.second.mgnId) {
 					val r = annotScreenRect(p, an); val g = Ui.dpf(context, 6f)
 					r.inset(-g, -g)
@@ -1303,7 +1305,7 @@ class PageScrollView(ctx: Context) : View(ctx) {
 					canvas.drawCircle(tx, ty, Ui.dpf(context, 7f), ringPaint)
 					canvas.drawCircle(tx, ty, Ui.dpf(context, 5f), handlePaint)
 				}
-				Art.bendHandle(ar)?.let { (bx, by) ->
+				if (ar.lineKind == 2) for ((bx, by) in Art.notePoints(ar).subList(1, 4)) {
 					val hx = psx(p, bx); val hy = psy(p, by); val s = Ui.dpf(context, 5f); val g = Ui.dpf(context, 2f)
 					canvas.drawRect(hx - s - g, hy - s - g, hx + s + g, hy + s + g, ringPaint)
 					canvas.drawRect(hx - s, hy - s, hx + s, hy + s, handlePaint)
@@ -1640,8 +1642,11 @@ class PageScrollView(ctx: Context) : View(ctx) {
 	private fun annotAt(p: Int, x: Float, y: Float): PdfEngine.Annot? {
 		val ls = annots[p] ?: return null
 		val slop = Ui.dpf(context, 8f) / scaleOf(p)
+		arrowHit = false
 		for (an in ls.asReversed()) {
 			if (an.hidden) continue
+			val ar = an.arrow
+			if (ar != null && ar.hasTip && nearLeader(ar, x, y, slop * 1.5f)) { arrowHit = true; return an }
 			val o = an.obj
 			if (o != null) {
 				val selected = selectedAnnot?.second?.id == an.id
@@ -1710,6 +1715,7 @@ class PageScrollView(ctx: Context) : View(ctx) {
 		if (an.isMarkup) needText(p)
 		invalidate()
 		listener?.onSelectionChanged()
+		if (arrowHit) { arrowHit = false; onArrowTap?.invoke(p, an) }
 	}
 
 	/* ---------- touch ---------- */
@@ -1936,9 +1942,10 @@ class PageScrollView(ctx: Context) : View(ctx) {
 				if (ar.label.isEmpty() && Math.hypot((ev.x - psx(p, ar.tipX)).toDouble(), (ev.y - psy(p, ar.tipY)).toDouble()) < grab) {
 					dragging = 16; editObj = ar.copy(); return true
 				}
-				val bh = Art.bendHandle(ar)
-				if (bh != null && Math.hypot((ev.x - psx(p, bh.first)).toDouble(), (ev.y - psy(p, bh.second)).toDouble()) < grab) {
-					dragging = 17; editObj = ar.copy(); return true
+				if (ar.lineKind == 2) for ((k, pt) in Art.notePoints(ar).subList(1, 4).withIndex()) {
+					if (Math.hypot((ev.x - psx(p, pt.first)).toDouble(), (ev.y - psy(p, pt.second)).toDouble()) < grab) {
+						dragging = 17; extraAnchorIndex = k; editObj = ar.copy(); return true
+					}
 				}
 			}
 			if (o == null && sa.second.resizable) {
@@ -2075,7 +2082,19 @@ class PageScrollView(ctx: Context) : View(ctx) {
 				val pt=toPage(ev.x,ev.y) ?: return
 				if (pt.first==sa.first && extraAnchorIndex in o.anchors.indices) o.anchors=o.anchors.toMutableList().apply { this[extraAnchorIndex]=Pair(pt.second,pt.third) }
 			}
-			13, 17 -> {
+			17 -> {
+				// An Angled arrow's elbow: the first moves sideways, the last up/down, the middle both (right angles kept).
+				val sa = selectedAnnot ?: return
+				val o = editObj ?: return
+				val pt = toPage(ev.x, ev.y) ?: return
+				if (pt.first == sa.first) {
+					val pts = Art.notePoints(o)
+					var x1 = pts[1].first; var y2 = pts[2].second
+					when (extraAnchorIndex) { 0 -> x1 = pt.second; 1 -> { x1 = pt.second; y2 = pt.third }; else -> y2 = pt.third }
+					o.anchors = listOf(Pair(x1, y2))
+				}
+			}
+			13 -> {
 				val sa = selectedAnnot ?: return
 				val o = editObj ?: return
 				val pt = toPage(ev.x, ev.y) ?: return

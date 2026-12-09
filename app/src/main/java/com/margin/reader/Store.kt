@@ -392,9 +392,6 @@ object Store {
 	/** Note tool type: true places callout notes (icon + arrow). */
 	fun noteCallout(ctx: Context) = prefs(ctx).getBoolean("noteCallout", false)
 	fun setNoteCallout(ctx: Context, v: Boolean) = prefs(ctx).edit().putBoolean("noteCallout", v).apply()
-	/** Callout notes show their first line beside the icon. */
-	fun calloutPreview(ctx: Context) = prefs(ctx).getBoolean("calloutPreview", false)
-	fun setCalloutPreview(ctx: Context, v: Boolean) = prefs(ctx).edit().putBoolean("calloutPreview", v).apply()
 
 	/* ---------- remembered looks for new text (per kind: "textbox", "typewriter", "note") ---------- */
 
@@ -501,7 +498,7 @@ object Store {
 	/** What each item is called (bar, menus, Settings). */
 	fun itemLabel(id: String): String = when (id) {
 		"gesture" -> "Gesture select"; "bookmark" -> "Bookmark page"
-		"contents" -> "Contents"; "highlighter" -> "Highlighter"; "pen" -> "Pen"; "note" -> "Note"; "callout" -> "Callout note"
+		"contents" -> "Contents"; "highlighter" -> "Highlighter"; "pen" -> "Pen"; "note" -> "Note"; "callout" -> "Callout"
 		"textbox" -> "Text box"; "typewriter" -> "Typewriter"; "picture" -> "Picture"; "stamp" -> "Stamp"; "file" -> "File"
 		"capture" -> "Capture"; "goto" -> "Go to page"; "search" -> "Search"; "undo" -> "Undo"
 		"underline" -> "Underline"; "strike" -> "Strike-out"; "squiggly" -> "Squiggly"; "copy" -> "Copy"

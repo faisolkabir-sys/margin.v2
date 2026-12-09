@@ -43,8 +43,8 @@ class LibraryActivity : Activity() {
 		private const val REQ_FOLDER = 12
 		private const val REQ_PERM = 13
 		/* Tab numbers (kept so the saved tab still works): shown as Recent · All · Favourites · Folders · Subjects. */
-		private const val T_RECENT = 0; private const val T_FAV = 1; private const val T_FOLDERS = 2; private const val T_ALL = 3; private const val T_SUBJECTS = 4
-		private val TAB_ORDER = listOf(T_RECENT, T_ALL, T_FAV, T_FOLDERS, T_SUBJECTS)
+		private const val T_RECENT = 0; private const val T_FAV = 1; private const val T_FOLDERS = 2; private const val T_ALL = 3; private const val T_SUBJECTS = 4; private const val T_NOTEBOOKS = 5
+		private val TAB_ORDER = listOf(T_RECENT, T_ALL, T_FAV, T_FOLDERS, T_SUBJECTS, T_NOTEBOOKS)
 	}
 
 	/** An open folder or subject group (Folders / Subjects tabs). */
@@ -142,7 +142,7 @@ class LibraryActivity : Activity() {
 		col.addView(cont, LinearLayout.LayoutParams(Ui.MATCH, Ui.WRAP).apply { topMargin = Ui.dp(c, 16f) })
 
 		val tabs = LinearLayout(c).apply { orientation = LinearLayout.HORIZONTAL }
-		val names = mapOf(T_RECENT to "Recent", T_ALL to "All", T_FAV to "Favourites", T_FOLDERS to "Folders", T_SUBJECTS to "Subjects")
+		val names = mapOf(T_RECENT to "Recent", T_ALL to "All", T_FAV to "Favourites", T_FOLDERS to "Folders", T_SUBJECTS to "Subjects", T_NOTEBOOKS to "Notebooks")
 		tabViews = TAB_ORDER.map { i ->
 			Ui.text(c, names[i] ?: "", 15f, Ui.MUTED, Ui.SANS_MEDIUM).apply {
 				setPadding(0, Ui.dp(c, 14f), Ui.dp(c, 22f), Ui.dp(c, 10f))
@@ -151,7 +151,17 @@ class LibraryActivity : Activity() {
 			}
 		}
 		for (t in tabViews) tabs.addView(t)
-		col.addView(android.widget.HorizontalScrollView(c).apply { isHorizontalScrollBarEnabled = false; addView(tabs) })
+		// Front-page view options: text size (A− / A+) and list or tiles.
+		val bar = LinearLayout(c).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
+		bar.addView(android.widget.HorizontalScrollView(c).apply { isHorizontalScrollBarEnabled = false; addView(tabs) }, LinearLayout.LayoutParams(0, Ui.WRAP, 1f))
+		fun option(label: () -> String, flip: () -> Unit) = Ui.text(c, label(), 14f, Ui.ACCENT, Ui.SANS_MEDIUM).apply {
+			gravity = Gravity.CENTER; minWidth = Ui.dp(c, 48f); minHeight = Ui.dp(c, 40f); setPadding(Ui.dp(c, 8f), 0, Ui.dp(c, 8f), 0)
+			background = Ui.ripple(null, Ui.dpf(c, 8f)); isClickable = true
+			setOnClickListener { flip(); text = label(); showBody() }
+		}
+		bar.addView(option({ if (Store.largeFolderText(c)) "A−" else "A+" }) { Store.setLargeFolderText(c, !Store.largeFolderText(c)) })
+		bar.addView(option({ if (Store.libraryList(c)) "Tiles" else "List" }) { Store.setLibraryList(c, !Store.libraryList(c)) })
+		col.addView(bar, Ui.lp(Ui.MATCH, Ui.WRAP))
 		col.addView(Ui.line(c))
 
 		body = FrameLayout(c)
@@ -233,12 +243,12 @@ class LibraryActivity : Activity() {
 		when {
 			tab == T_RECENT -> showGrid(Store.recent(this).filter { it.opened > 0 }, "Your PDFs will show here. Tap Open PDF to start, or ↻ to find the PDFs on this tablet.")
 			tab == T_FAV -> showGrid(Store.recent(this).filter { it.fav }, "No favourites yet. Long-press a PDF and choose Add to Favourites.")
+			tab == T_NOTEBOOKS -> showNotebooks()
 			tab == T_ALL -> showGrid(all.sortedBy { Files.prettyName(it.name).lowercase() }, "No PDFs yet. Tap ↻ to find the PDFs on this tablet.")
 			tab == T_FOLDERS && folder != null -> showFolders()
 			filter.isNotEmpty() && (tab == T_FOLDERS || tab == T_SUBJECTS) && g == null -> showGrid(all.sortedBy { it.name.lowercase() }, "")
 			tab == T_FOLDERS && g != null -> showGrid(all.filter { (Shelf.folderOf(it).ifEmpty { OTHER_PLACES }) == g }.sortedBy { it.name.lowercase() }, "This folder is empty now.", g)
 			tab == T_FOLDERS -> showFolders()
-			g == NOTEBOOKS -> showNotebooks()
 			g != null -> { val cs = Store.subjects(this); showGrid(all.filter { Shelf.subjectOf(it, cs) == g }.sortedBy { it.name.lowercase() }, "No PDFs in $g now.", g, notebooksIn(g)) }
 			else -> showSubjects()
 		}
@@ -475,8 +485,6 @@ class LibraryActivity : Activity() {
 				newSubject(w.replaceFirstChar { it.uppercase() }, w)
 			})
 		}
-		val nbs = Store.notebooks(c)
-		if (nbs.isNotEmpty()) rows.add(row(c, R.drawable.ic_notebook, "Notebooks  ·  ${nbs.size}") { group = NOTEBOOKS; showBody() })
 		rows.add(section("Your subjects"))
 		rows.add(row(c, R.drawable.ic_plus, "New subject…") { newSubject("", "") })
 		val lv = ListView(c).apply { divider = null; selector = Ui.ripple(null); setPadding(0, Ui.dp(c, 8f), 0, Ui.dp(c, 90f)); clipToPadding = false }
@@ -486,7 +494,6 @@ class LibraryActivity : Activity() {
 
 	/* ---------- Notebooks ---------- */
 
-	private val NOTEBOOKS = "\u0000notebooks"
 	private fun nbFolder(nb: Store.Notebook) = nb.folder.ifBlank { if (nb.subject) nb.name else "" }
 	private fun notebooksIn(subject: String) = Store.notebooks(this).filter { nbFolder(it).equals(subject, true) }.sortedBy { it.name.lowercase() }
 
@@ -497,13 +504,12 @@ class LibraryActivity : Activity() {
 	private fun showNotebooks() {
 		val c = this
 		val rows = ArrayList<View>()
-		rows.add(row(c, R.drawable.ic_up, "Notebooks") { group = null; showBody() })
 		val by = Store.notebooks(c).filter { filter.isEmpty() || it.name.contains(filter, true) }.groupBy { nbFolder(it) }
 		for (k in by.keys.sortedWith(compareBy({ it.isEmpty() }, { it.lowercase() }))) {
 			rows.add(section(k.ifEmpty { "Book notebooks" }))
 			by[k]!!.sortedBy { it.name.lowercase() }.forEach { rows.add(notebookRow(it)) }
 		}
-		if (by.isEmpty()) rows.add(empty("No notebooks yet."))
+		if (by.isEmpty()) rows.add(empty("No notebooks yet. Open a PDF and tap Notebook to make one."))
 		val lv = ListView(c).apply { divider = null; selector = Ui.ripple(null); setPadding(0, Ui.dp(c, 8f), 0, Ui.dp(c, 90f)); clipToPadding = false }
 		lv.adapter = viewsAdapter(rows)
 		body.addView(lv)

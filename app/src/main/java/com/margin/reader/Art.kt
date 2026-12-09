@@ -352,6 +352,7 @@ object Art {
 
 	private fun pad(o: Obj) = when {
 		o.kind == Obj.TYPEWRITER -> 1f
+		o.kind == Obj.TEXTBOX && o.design == COMIC -> PAD + 3f
 		o.kind == Obj.CALLOUT && o.design == 3 -> PAD + 2f
 		o.kind == Obj.CALLOUT && (o.design == 5 || o.design == 8 || o.design == 4) -> PAD + 2f
 		o.kind == Obj.CALLOUT && o.tag.isNotEmpty() -> PAD + 1.5f
@@ -476,7 +477,7 @@ object Art {
 
 	/** Where the handle that bends the line is drawn (page points). */
 	fun bendHandle(o: Obj): Pair<Float, Float>? {
-		if (!o.hasTip || (o.kind != Obj.CALLOUT && o.kind != Obj.NOTE_ARROW) || o.lineKind == 2) return null
+		if (!o.hasTip || o.kind != Obj.CALLOUT || o.lineKind == 2) return null
 		val c = control(o)
 		val (sx, sy) = edgePoint(o.box, c?.first ?: o.tipX, c?.second ?: o.tipY)
 		return if (c == null) Pair((sx + o.tipX) / 2f, (sy + o.tipY) / 2f)
@@ -484,8 +485,25 @@ object Art {
 	}
 
 	/** The pointer line as a path, and the point the last part comes from (for the arrowhead's direction). */
+	/** A callout note's arrow as points: icon edge, (Angled: 3 right-angle elbows from anchors[0] = x of the first, y of the last), tip. */
+	fun notePoints(o: Obj): List<Pair<Float, Float>> {
+		val b = o.box
+		if (o.lineKind != 2) return listOf(edgePoint(b, o.tipX, o.tipY), Pair(o.tipX, o.tipY))
+		val e = o.anchors.firstOrNull()
+		val x1 = e?.first ?: (b.centerX() + o.tipX) / 2f
+		val y2 = e?.second ?: (b.centerY() + o.tipY) / 2f
+		val sx = if (x1 >= b.centerX()) b.right else b.left
+		return listOf(Pair(sx, b.centerY()), Pair(x1, b.centerY()), Pair(x1, y2), Pair(o.tipX, y2), Pair(o.tipX, o.tipY))
+	}
+
 	private fun leaderPath(o: Obj): Pair<Path, Pair<Float, Float>> {
 		val p = Path()
+		if (o.kind == Obj.NOTE_ARROW) {
+			val pts = notePoints(o)
+			p.moveTo(pts[0].first, pts[0].second)
+			for (k in 1 until pts.size) p.lineTo(pts[k].first, pts[k].second)
+			return Pair(p, pts[pts.size - 2])
+		}
 		val c = control(o)
 		when {
 			c != null -> {
@@ -514,7 +532,8 @@ object Art {
 	/** The pointer: line (straight, curved or elbow, solid or dashed) and its end (arrowhead, open arrow, dot or nothing). */
 	fun drawLeader(c: Canvas, o: Obj, strong: Boolean, widthScale: Float = 1f) {
 		if ((o.kind != Obj.CALLOUT && o.kind != Obj.NOTE_ARROW) || !o.hasTip || o.bubbly) return
-		val lw = LINE_W[o.lineW.coerceIn(0, 2)] * widthScale * (if (strong) 1.15f else 1f)
+		val note = o.kind == Obj.NOTE_ARROW // callout notes: always bold, always an arrowhead
+		val lw = LINE_W[if (note) 2 else o.lineW.coerceIn(0, 2)] * widthScale * (if (strong) 1.15f else 1f)
 		val col = o.color or 0xFF000000.toInt()
 		val stroke = Paint(Paint.ANTI_ALIAS_FLAG).apply {
 			style = Paint.Style.STROKE; strokeWidth = lw; color = col; strokeCap = Paint.Cap.ROUND; strokeJoin = Paint.Join.ROUND
@@ -523,8 +542,8 @@ object Art {
 		val fill = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL; color = col }
 		val (path, from) = leaderPath(o)
 		c.drawPath(path, stroke)
-		val len = HEAD_LEN[o.head.coerceIn(0, 2)] * (0.85f + 0.15f * o.lineW) * widthScale
-		when (o.tipStyle) {
+		val len = if (note) HEAD_LEN[2] * 1.15f * widthScale else HEAD_LEN[o.head.coerceIn(0, 2)] * (0.85f + 0.15f * o.lineW) * widthScale
+		when (if (note) 0 else o.tipStyle) {
 			1 -> c.drawCircle(o.tipX, o.tipY, len * 0.32f, fill)
 			2 -> arrowhead(c, from.first, from.second, o.tipX, o.tipY, fill, len, true, lw)
 			3 -> { }
@@ -726,6 +745,15 @@ object Art {
 					c.drawRoundRect(b, 4f, 4f, fill)
 					fill.color = o.color or 0xFF000000.toInt()
 					c.drawRoundRect(RectF(b.left + 1f, b.top + 3f, b.left + 3f, b.bottom - 3f), 1f, 1f, fill)
+				} else if (o.design == COMIC) {
+					// Speech bubble: rounded body with a small tail at the bottom left (the arrow is drawn apart).
+					val body = RectF(b.left, b.top, b.right, b.bottom - 5f)
+					val r = minOf(9f, body.height() / 2f)
+					val shape = Path(); shape.addRoundRect(body, r, r, Path.Direction.CW)
+					val t = Path(); t.moveTo(b.left + 9f, body.bottom - 1f); t.lineTo(b.left + 6f, b.bottom); t.lineTo(b.left + 18f, body.bottom - 1f); t.close()
+					shape.op(t, Path.Op.UNION)
+					fill.color = Color.WHITE; c.drawPath(shape, fill)
+					stroke.strokeWidth = 1.2f; c.drawPath(shape, stroke)
 				} else {
 					if (o.solid) { fill.color = Color.WHITE; c.drawRect(b, fill) }
 					c.drawRect(b, stroke)
@@ -763,6 +791,8 @@ object Art {
 
 	/** Text box design for a piece taken from a PDF into a notebook. */
 	const val EXCERPT = 1
+	/** A text box drawn as a comic speech bubble (callouts). */
+	const val COMIC = 2
 	const val CHIP_H = 9f
 
 	/** The small "↩ Book · p.42" label of a piece in a notebook (its [Obj.label]): where it is drawn. */
