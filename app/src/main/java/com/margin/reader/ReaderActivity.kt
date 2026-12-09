@@ -3782,7 +3782,7 @@ class ReaderActivity : Activity(), PageScrollView.Listener, PageSlider.Listener 
 		for (k in 0 until left) r?.addView(View(c), Ui.lp(0, 1, 1f))
 		box.addView(grid)
 		box.addView(Ui.line(c))
-		box.addView(Sheets.row(c, R.drawable.ic_star, "Bookmarks") { run { showBookmarks() } })
+
 		if (d != null && d.engine != null) {
 			if (d.engine?.isPdf == true) box.addView(Sheets.row(c, R.drawable.ic_doc, "Save to this file now") {
 				run {
