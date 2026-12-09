@@ -594,7 +594,7 @@ class LibraryActivity : Activity() {
 				try {
 					val f = Notebooks.file(this, nb.id)
 					if (f.exists() && !f.delete()) throw java.io.IOException("Could not delete notebook PDF")
-					Store.removeNotebook(this, nb.id)
+					Store.setNotebooks(this, Store.notebooks(this).filterNot { it.id == nb.id })
 					showBody()
 				} catch (t: Throwable) { Toast.makeText(this, t.message ?: "Could not delete notebook", Toast.LENGTH_LONG).show() }
 			}.show()
